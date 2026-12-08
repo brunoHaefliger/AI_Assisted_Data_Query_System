@@ -524,6 +524,11 @@ async query(question: string): Promise<QueryResponse>
 - `LlmError` and `DatabaseError` are caught **separately** — different failure semantics.
 - The explain step failure is non-fatal — `summary` is set to a standard user-facing message rather than an empty string, so the caller always has something meaningful to display.
 - `error` field is `null` on success, never an empty string.
+- On failure, the `error` message must name the stage that failed. In particular,
+  an LLM-stage failure (`generateSql`/`fixSql`) must contain the word "LLM" so it
+  is recognizable regardless of the underlying `LlmError` message. Test 4 asserts
+  `result.error` matches `/LLM|timeout/i`; this invariant is what makes that
+  assertion robust rather than dependent on the exact `LlmError` text.
 
 ---
 
@@ -1369,7 +1374,18 @@ git push
 
 **Step 5 — Test doubles + Entry 1 prompt engineering**
 
-Write: `tests/helpers/DatabaseTestDouble.ts`, `tests/QueryOrchestrator.test.ts` (Tests 1–3 only — they will fail until LlmTestDouble exists, which is fine).
+Write both test doubles and Tests 1–3: `src/llm/LlmTestDouble.ts`,
+`tests/helpers/DatabaseTestDouble.ts`, `tests/QueryOrchestrator.test.ts`
+(Tests 1–3 for now; Tests 4–6 are added in Step 6).
+
+> **Why write `LlmTestDouble` now, not in Step 6?** The test file imports it, and
+> the test typecheck (`tsc -p tsconfig.test.json`) runs *before* the tests do. A
+> missing import is a **compile error** (`Cannot find module '../src/llm/LlmTestDouble'`),
+> which stops the typecheck — you never reach a running-the-tests failure. So there
+> is no useful "half-broken" intermediate here: writing both doubles up front keeps
+> the step green and avoids a confusing compile error. (Earlier drafts told you to
+> expect a runtime `LlmTestDouble is not defined`; that was wrong — the typecheck
+> catches it first.)
 
 Then go to Claude.ai and run the Entry 1 prompts from §10. Document both format attempts in `prompt_log.md`.
 
@@ -1379,14 +1395,12 @@ npx tsc -p tsconfig.test.json --noEmit
 # Zero type errors in test files.
 
 npm test
-# Tests 1–3 will FAIL (expected — LlmTestDouble not written yet).
-# Verify they fail with "LlmTestDouble is not defined", not with a type error.
-# If they fail with a type error: fix the type error before Day 2.
+# Tests 1–3 must PASS (green). Tests 4–6 do not exist yet — that is fine.
 ```
 
 ```bash
 git add .
-git commit -m "test: add DatabaseTestDouble and QueryOrchestrator test skeleton"
+git commit -m "test: add DatabaseTestDouble, LlmTestDouble, and Tests 1-3 (green)"
 git push
 ```
 
@@ -1396,9 +1410,10 @@ git push
 
 ---
 
-**Step 6 — LlmTestDouble + all 6 tests green**
+**Step 6 — all 6 tests green**
 
-Write: `src/llm/LlmTestDouble.ts`, then complete `tests/QueryOrchestrator.test.ts` (Tests 4–6).
+Complete `tests/QueryOrchestrator.test.ts` by adding Tests 4–6 (`LlmTestDouble`
+was already written in Step 5).
 
 ✅ **Verification — must pass before continuing:**
 ```bash
