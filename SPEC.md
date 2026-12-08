@@ -38,12 +38,10 @@
 **Why SQLite over others:** The assessment explicitly says "Good fallback if no HANA system is available. Zero setup." The interviewer can run with zero environment config. The SQL produced for SQLite is near-identical to standard SQL, so the prompt engineering discussion is fully valid.
 
 ### LLM Provider
-- **Anthropic Claude API** (`@anthropic-ai/sdk`) — accessed via the **SAP Hyperspace LLM proxy** (the official SAP route to Claude). Verified working model: `claude-haiku-4-5`. The exact model id depends on the proxy's catalog, so keep it in a single constant in `ClaudeLlmProvider` for easy swapping.
-- Credentials loaded from env, never hardcoded (`import 'dotenv/config'` must run first):
-  - `ANTHROPIC_API_KEY` — the proxy-issued key.
-  - `ANTHROPIC_BASE_URL` — the proxy endpoint, e.g. `http://localhost:6655/anthropic/` (include any path prefix the proxy requires; the SDK appends `/v1/messages`). Leave unset to hit the public Anthropic API.
-  - `new Anthropic()` with no constructor args reads both automatically. Default `x-api-key` auth is accepted by the proxy (verified).
-- **For tests**: `LlmTestDouble` class — no network, deterministic, configurable responses
+- **No runtime HTTP call to an LLM in the core system.** The assessment is explicit (PDF §04 and §05): *"there is no runtime HTTP call to an LLM… the test double **is** the LLM layer."* Prompts are designed and validated **externally** in a chat tool (Claude.ai in the browser), and the validated SQL/summaries are copy-pasted into a test double that implements `ILlmProvider`. That class, `LlmTestDouble`, **is** the runtime LLM layer for the Facade and the CLI — deterministic, no network, no API key.
+- **For the live walkthrough demo**: the chat tool itself (Claude.ai) is the "provider" — you type a prompt live and show the SQL it returns (see §10). This, plus `prompt_log.md`, is the evidence that the SQL was AI-designed, not hand-written.
+- **Optional bonus only**: the agentic extension (§12) uses `@anthropic-ai/sdk` for its tool-calling types and, *if you choose to run it live*, a real Anthropic client. Only then are env credentials needed (`ANTHROPIC_API_KEY`, optional `ANTHROPIC_BASE_URL`), loaded via `dotenv`, never hardcoded. Nothing in the core system or the test suite requires a key.
+- **No live `ClaudeLlmProvider` is written.** An earlier draft of this plan added one; it was removed to match the requirements exactly, since the test double is the designated LLM layer.
 
 ### Testing
 - **Vitest** — native TypeScript support, no transformer needed, Jest-compatible API
@@ -68,8 +66,7 @@ ai-query-system/
 │   │   ├── SnowflakeDatabase.ts  # STUB — throws NotImplementedError
 │   │   └── HanaDatabase.ts       # STUB — throws NotImplementedError
 │   ├── llm/
-│   │   ├── ClaudeLlmProvider.ts  # Live Anthropic API implementation
-│   │   └── LlmTestDouble.ts      # Configurable test double (no HTTP)
+│   │   └── LlmTestDouble.ts      # The runtime LLM layer — configurable test double (no HTTP)
 │   ├── facade/
 │   │   └── QueryOrchestrator.ts  # Single entry point, never throws
 │   ├── agent/
@@ -397,37 +394,18 @@ Uses `CREATE TABLE IF NOT EXISTS` and `INSERT OR IGNORE INTO` — running twice 
 
 ## 7. LLM Implementations
 
-### 7.1 ClaudeLlmProvider (Live)
+### 7.1 No live provider (by design)
 
-**File:** [src/llm/ClaudeLlmProvider.ts](src/llm/ClaudeLlmProvider.ts)
-
-**Dependency:** `@anthropic-ai/sdk`
-
-**Client construction:** `new Anthropic()` with no arguments — it reads `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` from the environment (see §1). Do not pass the key explicitly and do not hardcode the base URL, so the same code works against both the Hyperspace proxy and the public API.
-
-**Prompt design for each method** (full prompt templates belong in Section 10):
-
-**`generateSql(question, schema)`**
-- System prompt: "You are a SQL expert. Output ONLY a valid SQL SELECT statement with no markdown, no explanation, no code block fences. The database dialect is {schema.dialect}."
-- User prompt: schema description as structured text + question
-- Output validation: strip markdown fences if present, verify starts with `SELECT`
-- Throws `LlmError` if response doesn't start with `SELECT` after cleaning
-
-**`fixSql(brokenSql, dbError, question, schema)`**
-- System prompt: "You are a SQL expert. The following SQL failed. Fix it and return ONLY the corrected SQL SELECT statement."
-- User prompt: broken SQL + exact error message + schema + original question
-- Same output validation as `generateSql`
-
-**`explainResult(rows, question)`**
-- System prompt: "You are a business analyst assistant. Write exactly 2 sentences summarizing the data for a non-technical user. Do not include any SQL or column names in your response."
-- User prompt: question + formatted table of rows (max 20 rows)
-- No validation required — any non-empty string is acceptable
-
-**Error handling:** Any Anthropic SDK error is caught and re-thrown as `LlmError` with the status code if available.
+There is **no** `ClaudeLlmProvider` and no runtime call to an LLM. Per the assessment
+(PDF §04/§05) the **test double below is the LLM layer** — it returns SQL and summaries
+that were validated externally in a chat tool and recorded in `prompt_log.md`. The
+`@anthropic-ai/sdk` dependency is retained **only** for the optional bonus agent (§12);
+the full prompt templates (system + user) live in §10 and are what you paste into the
+chat tool during design and the live demo.
 
 ---
 
-### 7.2 LlmTestDouble (Test / Mock)
+### 7.2 LlmTestDouble (the runtime LLM layer)
 
 **File:** [src/llm/LlmTestDouble.ts](src/llm/LlmTestDouble.ts)
 
@@ -540,8 +518,7 @@ async query(question: string): Promise<QueryResponse>
 
 ### Startup flow
 
-1. `import 'dotenv/config'` — **must be the first import** so `process.env.ANTHROPIC_API_KEY` is populated before any other module reads it.
-2. Display banner: "AI-Assisted Data Query System"
+1. Display banner: "AI-Assisted Data Query System" (no env/dotenv needed — the CLI uses the test-double LLM layer and makes no network call).
 3. Prompt: "Select database backend: [1] SQLite  [2] PostgreSQL  [3] Snowflake  [4] SAP HANA"
 4. Instantiate selected backend:
    - 1 → `new SqliteDatabase()`
@@ -549,7 +526,10 @@ async query(question: string): Promise<QueryResponse>
    - 3 → `new SnowflakeDatabase()` (stub)
    - 4 → `new HanaDatabase()` (stub)
 5. Stub detection — call `db.connect()` immediately. Catch `NotImplementedError` specifically: print `"Backend X is not implemented. Exiting cleanly."` (no stack trace) and call `process.exit(0)`. Do NOT let `NotImplementedError` propagate or display a stack trace.
-6. Instantiate `ClaudeLlmProvider` from env variable
+6. Instantiate the LLM layer: `LlmTestDouble`, preloaded with the validated SQL/summary
+   from `prompt_log.md` (the test double **is** the runtime LLM per §04/§05 — no live API
+   call). Known limitation: a question outside the pre-validated set returns the canned
+   SQL; the genuine NL→SQL capability is proven via `prompt_log.md` and the live chat demo.
 7. Instantiate `QueryOrchestrator(db, llm)`
 8. Enter question loop:
    ```
@@ -611,7 +591,7 @@ Schema: {"tables":[{"name":"customers","columns":["id INTEGER PK","name TEXT","e
 Question: Which customers placed more than 2 orders?
 ```
 
-**What to look for:** Which format produces SQL that runs without modification? DDL almost always wins. Document both results as Entry #1 (rejected) and Entry #2 (accepted). The winning format becomes the schema string hardcoded into `ClaudeLlmProvider`.
+**What to look for:** Which format produces SQL that runs without modification? DDL almost always wins. Document both results as Entry #1 (rejected) and Entry #2 (accepted). The winning format becomes the schema representation you use in every prompt and record in `prompt_log.md`.
 
 ---
 
@@ -1014,13 +994,13 @@ One paragraph explaining what the system does (NL→SQL, analyst-facing, pluggab
 │   IDatabase           │  │   ILlmProvider                │
 │   (Strategy Layer 1)  │  │   (Strategy Layer 2)          │
 ├───────────────────────┤  ├───────────────────────────────┤
-│ ✅ SqliteDatabase     │  │ ✅ ClaudeLlmProvider (live)   │
-│ 🔧 PostgresDatabase   │  │ 🔧 LlmTestDouble (tests)      │
+│ ✅ SqliteDatabase     │  │ ✅ LlmTestDouble (LLM layer)  │
+│ 🔧 PostgresDatabase   │  │    validated SQL · no HTTP    │
 │ 🔧 SnowflakeDatabase  │  └───────────────────────────────┘
 │ 🔧 HanaDatabase       │
 └───────────────────────┘
 
-✅ = implemented  🔧 = stub / test double
+✅ = implemented  🔧 = stub
 ```
 
 ### 3. Setup Instructions
@@ -1041,7 +1021,7 @@ npm test
 
 - **Language:** TypeScript — OOP-capable, strong typing, excellent Anthropic SDK
 - **Database:** SQLite — zero setup, standard SQL, runs in-process
-- **LLM:** Anthropic Claude via `@anthropic-ai/sdk`
+- **LLM layer:** `LlmTestDouble` holding SQL/summaries validated externally in Claude.ai — the test double **is** the LLM layer (no runtime API call), per assessment §04/§05
 - **Schema representation:** CREATE TABLE DDL (models are trained on this format)
 - **Alt-language note:** ABAP/HANA not available; Agentic Extension attempted for bonus points
 
@@ -1198,6 +1178,9 @@ Pattern: `npm run build` compiles only `src/` via `tsconfig.json`. Test type-che
 
 ### `.env.example`
 
+**Optional — only needed to run the bonus agent (§12) live.** The core system and the
+entire test suite run with no key and no `.env`.
+
 ```
 # Direct Anthropic key (sk-ant-...) OR the SAP Hyperspace proxy-issued key
 ANTHROPIC_API_KEY=your-key-here
@@ -1252,6 +1235,10 @@ git push -u origin main
 ---
 
 **Step 1 — Walking skeleton**
+
+> The LLM half of this check validates the `@anthropic-ai/sdk` install and connectivity,
+> which is only needed for the **optional bonus agent** (§12). If you are not running the
+> agent live, the DB half alone is sufficient and the LLM half can be skipped.
 
 Create `src/scratch.ts`:
 ```typescript
@@ -1419,7 +1406,7 @@ was already written in Step 5).
 ```bash
 npm test
 # All 6 tests must pass. Zero failures, zero skips.
-# If any test fails: fix it before writing ClaudeLlmProvider.
+# If any test fails: fix it before continuing.
 ```
 
 ```bash
@@ -1430,23 +1417,21 @@ git push
 
 ---
 
-**Step 7 — ClaudeLlmProvider (live)**
+**Step 7 — (intentionally none) No live LLM provider**
 
-Write: `src/llm/ClaudeLlmProvider.ts` using the prompt templates from §10.
+The assessment (§04/§05) designates the LLM **test double** as the runtime LLM layer and
+states there is no runtime HTTP call to an LLM. `LlmTestDouble` (written in Step 5)
+therefore already completes the LLM layer — no `ClaudeLlmProvider` is written.
 
-✅ **Verification — must pass before continuing:**
+> An earlier draft of this plan added a live `ClaudeLlmProvider`; it was built and then
+> removed to match the requirements exactly. The `@anthropic-ai/sdk` dependency is kept
+> only for the optional bonus agent (Step 9). Nothing in the core or the tests needs an
+> API key.
+
+✅ **Verification:**
 ```bash
-npx tsc --noEmit
-# Zero errors.
-
-npm test
-# Still all 6 green (ClaudeLlmProvider is not used in tests — verify nothing broke).
-```
-
-```bash
-git add .
-git commit -m "feat: implement ClaudeLlmProvider with generateSql, fixSql, explainResult"
-git push
+npx tsc --noEmit          # zero errors
+npm test                  # all 6 tests still green
 ```
 
 ---
@@ -1505,7 +1490,9 @@ npm start
 # Must display SQL, rows, and AI summary without crashing.
 ```
 
-If the LLM call fails: check `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL`, and that the Hyperspace proxy is running on localhost. If the query returns wrong rows: check seed data with the temp-file verifier from Step 3.
+The CLI wires `QueryOrchestrator` with a `LlmTestDouble` preloaded from `prompt_log.md`
+(no network, no key). If the query returns wrong rows: check seed data with the temp-file
+verifier from Step 3, and confirm the test double is loaded with the validated SQL.
 
 ```bash
 git add .
@@ -1542,8 +1529,7 @@ git push
 - [ ] `prompt_log.md` at repo root with ≥5 entries covering all 5 required topics — **each topic has at least one failed/modified iteration documented**
 - [ ] Every SQL string in test double config is traceable to a prompt_log entry verbatim
 - [ ] README has: title, scenario, ASCII diagram, setup commands, design decisions, AI collaboration section (all 4 questions answered using PDF wording), known limitations
-- [ ] No hardcoded API keys anywhere (use `process.env.ANTHROPIC_API_KEY`)
-- [ ] `import 'dotenv/config'` is the first import in `src/cli/index.ts`
+- [ ] No hardcoded API keys anywhere (the core system needs none; the optional bonus agent reads `process.env.ANTHROPIC_API_KEY` only if run live)
 - [ ] Every exported class and public method has JSDoc with developer + business perspective
 - [ ] 3 stubs: selecting them exits with "not implemented" message, no stack trace, `process.exit(0)`
 - [ ] `QueryOrchestrator.query()` never throws — verified in Test 4, Test 5, Test 6
