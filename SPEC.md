@@ -38,8 +38,11 @@
 **Why SQLite over others:** The assessment explicitly says "Good fallback if no HANA system is available. Zero setup." The interviewer can run with zero environment config. The SQL produced for SQLite is near-identical to standard SQL, so the prompt engineering discussion is fully valid.
 
 ### LLM Provider
-- **Anthropic Claude API** (`@anthropic-ai/sdk`) — `claude-sonnet-4-5` or `claude-3-5-haiku-20241022`
-- API key loaded from `process.env.ANTHROPIC_API_KEY` (never hardcoded)
+- **Anthropic Claude API** (`@anthropic-ai/sdk`) — accessed via the **SAP Hyperspace LLM proxy** (the official SAP route to Claude). Verified working model: `claude-haiku-4-5`. The exact model id depends on the proxy's catalog, so keep it in a single constant in `ClaudeLlmProvider` for easy swapping.
+- Credentials loaded from env, never hardcoded (`import 'dotenv/config'` must run first):
+  - `ANTHROPIC_API_KEY` — the proxy-issued key.
+  - `ANTHROPIC_BASE_URL` — the proxy endpoint, e.g. `http://localhost:6655/anthropic/` (include any path prefix the proxy requires; the SDK appends `/v1/messages`). Leave unset to hit the public Anthropic API.
+  - `new Anthropic()` with no constructor args reads both automatically. Default `x-api-key` auth is accepted by the proxy (verified).
 - **For tests**: `LlmTestDouble` class — no network, deterministic, configurable responses
 
 ### Testing
@@ -399,6 +402,8 @@ Uses `CREATE TABLE IF NOT EXISTS` and `INSERT OR IGNORE INTO` — running twice 
 **File:** [src/llm/ClaudeLlmProvider.ts](src/llm/ClaudeLlmProvider.ts)
 
 **Dependency:** `@anthropic-ai/sdk`
+
+**Client construction:** `new Anthropic()` with no arguments — it reads `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` from the environment (see §1). Do not pass the key explicitly and do not hardcode the base URL, so the same code works against both the Hyperspace proxy and the public API.
 
 **Prompt design for each method** (full prompt templates belong in Section 10):
 
@@ -1111,11 +1116,15 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    globals: true,
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    passWithNoTests: true,
   },
 });
 ```
+
+`globals: true` makes `describe`/`it`/`expect` available without imports (paired with `"types": ["vitest/globals"]` in `tsconfig.test.json`). `passWithNoTests: true` lets `vitest run` exit 0 before any tests exist (during scaffolding) instead of failing the build.
 
 ### `package.json`
 
@@ -1178,24 +1187,17 @@ Extends the base config, adds Vitest globals, includes `tests/`. Without this se
 }
 ```
 
-Also update `vitest.config.ts` to point at this tsconfig:
+Note: Vitest does **not** type-check tests — it strips types with esbuild — and it has **no `tsconfig` option**. Test type-checking is a separate step: `tsc -p tsconfig.test.json --noEmit`. (Do not add a `tsconfig` key to `vitest.config.ts`; it is silently ignored.)
 
-```typescript
-import { defineConfig } from 'vitest/config';
+Pattern: `npm run build` compiles only `src/` via `tsconfig.json`. Test type-checking uses `tsconfig.test.json`. The two never conflict.
 
-export default defineConfig({
-  test: {
-    environment: 'node',
-    include: ['tests/**/*.test.ts'],
-    tsconfig: './tsconfig.test.json',
-  },
-});
-```
-
-Pattern: `npm run build` compiles only `src/` via `tsconfig.json`. Vitest uses `tsconfig.test.json`. The two never conflict.
+### `.env.example`
 
 ```
-ANTHROPIC_API_KEY=sk-ant-your-key-here
+# Direct Anthropic key (sk-ant-...) OR the SAP Hyperspace proxy-issued key
+ANTHROPIC_API_KEY=your-key-here
+# Set when routing through a proxy (e.g. SAP Hyperspace). The SDK appends /v1/messages.
+# ANTHROPIC_BASE_URL=http://localhost:6655/anthropic/
 ```
 
 ---
@@ -1213,8 +1215,8 @@ ANTHROPIC_API_KEY=sk-ant-your-key-here
 **Step 0 — Environment verification**
 
 ```bash
-mkdir ai-query-system && cd ai-query-system
-git init
+# Build at the repo root — SPEC.md and src/ live side by side (no nested folder).
+git init -b main
 git remote add origin https://github.com/brunoHaefliger/AI_Assisted_Data_Query_System.git
 npm init -y
 npm install better-sqlite3 @anthropic-ai/sdk dotenv
@@ -1258,13 +1260,18 @@ db.exec(`INSERT INTO test VALUES (1, 'Alice')`);
 const rows = db.prepare('SELECT * FROM test').all();
 console.log('DB works:', rows);
 
-const client = new Anthropic();
-const msg = await client.messages.create({
-  model: 'claude-haiku-4-5',
-  max_tokens: 50,
-  messages: [{ role: 'user', content: 'Say "LLM works" and nothing else.' }]
-});
-console.log('LLM:', msg.content[0]);
+// This project is CommonJS, so top-level `await` is not allowed under tsx —
+// wrap the async call in an IIFE (the same pattern the CLI entry point uses).
+async function main() {
+  const client = new Anthropic();
+  const msg = await client.messages.create({
+    model: 'claude-haiku-4-5',
+    max_tokens: 50,
+    messages: [{ role: 'user', content: 'Say "LLM works" and nothing else.' }]
+  });
+  console.log('LLM:', msg.content[0]);
+}
+void main();
 ```
 
 ✅ **Verification — must pass before continuing:**
@@ -1275,7 +1282,7 @@ npx tsx src/scratch.ts
 ```
 
 If DB line fails: `better-sqlite3` install issue — reinstall or switch to `sqlite3`.
-If LLM line fails: check `ANTHROPIC_API_KEY` in `.env`.
+If LLM line fails: check `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in `.env`, and that the Hyperspace proxy is running.
 
 Once passing, delete `src/scratch.ts`.
 
@@ -1314,15 +1321,21 @@ Write: `src/database/SqliteDatabase.ts`, `src/seed/setup.ts`, `src/database/Post
 npx tsc --noEmit
 # Zero errors.
 
-npx tsx -e "
-import { SqliteDatabase } from './src/database/SqliteDatabase.js';
-import { setupDatabase } from './src/seed/setup.js';
-const db = new SqliteDatabase();
-await db.connect();
-setupDatabase(db['db']);
-const result = await db.execute('SELECT COUNT(*) as n FROM customers');
-console.log('Seed rows:', result.rows[0]);
-"
+# This project is CommonJS — top-level `await` fails under `tsx -e`.
+# Put the check in a temp file wrapped in an async main(), run it, then delete it:
+cat > verify-seed.ts <<'EOF'
+import { SqliteDatabase } from './src/database/SqliteDatabase';
+import { setupDatabase } from './src/seed/setup';
+async function main() {
+  const db = new SqliteDatabase();
+  await db.connect();
+  setupDatabase((db as any)['db']);
+  const result = await db.execute('SELECT COUNT(*) as n FROM customers');
+  console.log('Seed rows:', result.rows[0]);
+}
+void main();
+EOF
+npx tsx verify-seed.ts && rm verify-seed.ts
 # Must print: Seed rows: { n: '6' }
 ```
 
@@ -1477,7 +1490,7 @@ npm start
 # Must display SQL, rows, and AI summary without crashing.
 ```
 
-If the LLM call fails: check `ANTHROPIC_API_KEY`. If the query returns wrong rows: check seed data with `npx tsx -e "..."`.
+If the LLM call fails: check `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL`, and that the Hyperspace proxy is running on localhost. If the query returns wrong rows: check seed data with the temp-file verifier from Step 3.
 
 ```bash
 git add .
