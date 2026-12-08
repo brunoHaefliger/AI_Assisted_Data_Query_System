@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment / secrets
+.env
+
+# SQLite database files created at runtime
+data/
+
+# Logs and OS cruft
+*.log
+.DS_Store
+Thumbs.db
