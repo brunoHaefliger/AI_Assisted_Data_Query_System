@@ -12,7 +12,7 @@ plain-English summary of what the data means. Natural-language-to-SQL translatio
 query execution, one-shot self-repair of broken SQL, and result summarisation are
 wired together behind a single facade. Both the **database** and the **LLM** are
 pluggable strategies: SQLite is fully implemented, three more backends (PostgreSQL,
-Snowflake, SAP HANA) are stubs that signal "not implemented" cleanly, and the LLM
+Snowflake, SAP HANA) are stubs that signal "not implemented", and the LLM
 layer can be swapped without touching the orchestration code. A bonus **agentic**
 orchestrator extends the same backends with an autonomous tool-calling loop.
 
@@ -67,22 +67,26 @@ connect → getSchema → generateSql → execute
 
 ## 3. Setup & Run
 
-Requires **Node.js 20 LTS**. No API key and no network are needed for the core system
-or the tests — the LLM layer is a deterministic test double (see *Design Decisions*).
+Requires **Node.js 20 LTS**. No API key or network is needed — the LLM layer is a
+deterministic test double (see *Design Decisions*).
 
 ```bash
 npm install          # install dependencies
 npm start            # compile (tsc) then launch the interactive CLI
 ```
 
-In the CLI: choose backend `[1] SQLite`, then type a question such as
-`Which customers placed more than 2 orders?`. Selecting a stub backend (`2`/`3`/`4`)
+In the CLI: choose backend `[1] SQLite`, then ask one of the validated questions it
+lists — by its **number** or by typing the text (e.g. `Which customers placed more than
+2 orders?`). The ten questions and their AI-designed SQL/summaries live in
+[src/llm/validatedResponses.ts](src/llm/validatedResponses.ts) (each traceable to
+[prompt_log.md](prompt_log.md)); a question outside that set gets an honest "not in the
+validated set" message rather than a canned answer. Selecting a stub backend (`2`/`3`/`4`)
 prints a "not implemented" message and exits cleanly.
 
 Run the test suite (no network, no key):
 
 ```bash
-npm test             # 9 tests: 6 QueryOrchestrator + 3 AgenticOrchestrator
+npm test             # 19 tests: 6 QueryOrchestrator + 3 AgenticOrchestrator + 10 scenario-SQL checks
 ```
 
 Other scripts:
@@ -91,17 +95,6 @@ Other scripts:
 npm run build        # compile src/ to dist/
 npm run typecheck    # type-check src/ without emitting
 ```
-
-**Optional — running the bonus agent live.** Only the `AgenticOrchestrator` can call a
-real model. To exercise it live you would supply credentials via a `.env` file (never
-committed):
-
-```bash
-cp .env.example .env
-# edit .env: ANTHROPIC_API_KEY=sk-ant-...   (and ANTHROPIC_BASE_URL if using a proxy)
-```
-
-Nothing in `npm start` or `npm test` reads this key.
 
 ## 4. Design Decisions
 
@@ -133,9 +126,10 @@ Nothing in `npm start` or `npm test` reads this key.
 - **Bonus — agentic tool-calling.** `AgenticOrchestrator` registers all four backends
   as tools and lets the model choose which to call, feeding a stub's "not implemented"
   error back as a tool result so the model self-corrects to SQLite. A `MAX_TURNS`
-  guardrail bounds the loop. It takes the Anthropic client directly (a richer surface
-  than `ILlmProvider` exposes) — a deliberate demonstration that new capabilities
-  extend the architecture without breaking the existing contracts.
+  guardrail bounds the loop. It is built against the Anthropic SDK's tool-calling
+  message shape (a richer surface than `ILlmProvider` exposes) and is driven in the
+  tests by a deterministic double — a demonstration that new capabilities extend the
+  architecture without breaking the existing contracts.
 
 ## 5. AI Collaboration
 
@@ -179,9 +173,10 @@ prompt.
 - Three of the four database backends (PostgreSQL, Snowflake, SAP HANA) are stubs by
   design; selecting one prints a "not implemented" message and exits cleanly.
 - The runtime LLM layer is a test double preloaded with externally-validated responses
-  (per §04/§05). A question outside the pre-validated set returns the canned SQL; the
-  genuine NL→SQL capability is evidenced by [prompt_log.md](prompt_log.md) and the live
-  Claude.ai walkthrough. Only the optional bonus agent can call a model live.
+  (per §04/§05). It answers a fixed catalogue of ten prompt-log-validated questions; a
+  question outside that set is declined with an honest message (not answered with a canned
+  result). The genuine NL→SQL capability is evidenced by [prompt_log.md](prompt_log.md) and
+  the Claude.ai walkthrough.
 - No query history or conversation memory is kept between CLI sessions.
 - Generated SQL is expected to be read-only `SELECT`; no DDL/DML safety is enforced at
   the code level (a hardening step for a production deployment).

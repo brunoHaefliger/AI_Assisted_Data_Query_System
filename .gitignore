@@ -4,9 +4,6 @@ node_modules/
 # Build output
 dist/
 
-# Environment / secrets
-.env
-
 # SQLite database files created at runtime
 data/
 

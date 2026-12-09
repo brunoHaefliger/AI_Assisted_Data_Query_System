@@ -4,6 +4,12 @@ import type { IDatabase } from '../interfaces/IDatabase';
 import type { QueryResponse } from '../facade/QueryOrchestrator';
 import { QueryOrchestrator } from '../facade/QueryOrchestrator';
 import { LlmTestDouble } from '../llm/LlmTestDouble';
+import {
+  VALIDATED_SCENARIOS,
+  SCENARIOS_BY_QUESTION,
+  normalizeQuestion,
+  type ValidatedScenario,
+} from '../llm/validatedResponses';
 import { SqliteDatabase } from '../database/SqliteDatabase';
 import { PostgresDatabase } from '../database/PostgresDatabase';
 import { SnowflakeDatabase } from '../database/SnowflakeDatabase';
@@ -25,22 +31,11 @@ import { NotImplementedError } from '../errors/DatabaseError';
  *   summary.
  */
 
-// ── Validated LLM responses (verbatim from prompt_log.md) ────────────────────
-// The test double IS the runtime LLM layer (§04/§05). These strings are the
-// AI-designed outputs, copy-pasted character-for-character from prompt_log.md so
-// they remain traceable.
-
-/** Happy-path SQL — prompt_log.md Entry #1 / #3. */
-const VALIDATED_SQL =
-  'SELECT c.id, c.name, COUNT(o.id) AS order_count FROM customers c JOIN orders o ON o.customer_id = c.id GROUP BY c.id, c.name HAVING COUNT(o.id) > 2 ORDER BY order_count DESC';
-
-/** Repair fallback SQL — prompt_log.md Entry #5 (SQLite dialect). */
-const VALIDATED_REPAIR =
-  "SELECT c.country, SUM(o.amount) AS total_revenue FROM customers c JOIN orders o ON o.customer_id = c.id WHERE o.status = 'shipped' AND o.order_date >= date('now', '-30 days') GROUP BY c.country ORDER BY total_revenue DESC";
-
-/** Business summary — prompt_log.md Entry #7. */
-const VALIDATED_SUMMARY =
-  'Only one customer, Alice Müller, has placed more than two orders, with a total of three. This suggests she is currently the most repeat-engaged buyer among your customers.';
+// ── Validated LLM responses ──────────────────────────────────────────────────
+// The test double IS the runtime LLM layer (§04/§05). The question→SQL→summary
+// scenarios it replays live in src/llm/validatedResponses.ts (a single source of
+// truth shared with the tests); every SQL string there is copy-pasted verbatim
+// from prompt_log.md, so it stays traceable.
 
 /** A selectable backend: its display label and a factory for its {@link IDatabase}. */
 interface BackendChoice {
@@ -161,18 +156,19 @@ export async function main(): Promise<void> {
   console.log(`\nConnected to ${choice.label}. Ready.\n`);
 
   // ── LLM layer + Facade ───────────────────────────────────────────────────────
-  // The test double is the runtime LLM layer (§04/§05): preloaded with the
-  // responses validated in prompt_log.md. No network call, no API key.
+  // The test double is the runtime LLM layer (§04/§05). It is reconfigured per
+  // question from the prompt-log-validated scenarios, so each recognised question
+  // gets its own AI-designed SQL and summary. No network call, no API key.
   const llm = new LlmTestDouble();
-  llm.setGenerateSqlResponse(VALIDATED_SQL);
-  llm.setFixSqlResponse(VALIDATED_REPAIR);
-  llm.setExplainResultResponse(VALIDATED_SUMMARY);
-
   const orchestrator = new QueryOrchestrator(db, llm);
+
+  listQuestions();
 
   // ── Question loop ─────────────────────────────────────────────────────────────
   for (;;) {
-    const question = await ask("Enter your question (or 'exit' to quit):\n> ");
+    const question = await ask(
+      "\nAsk a question by number or text (or 'exit' to quit):\n> ",
+    );
     if (question === null) {
       break;
     }
@@ -185,10 +181,20 @@ export async function main(): Promise<void> {
       continue;
     }
 
+    const scenario = resolveScenario(trimmed);
+    if (!scenario) {
+      notRecognised();
+      continue;
+    }
+
+    // Load this question's AI-validated SQL and summary into the LLM layer, then
+    // run the real pipeline against SQLite.
+    llm.setGenerateSqlResponse(scenario.sql);
+    llm.setExplainResultResponse(scenario.summary);
+
     console.log('\nThinking...');
-    const result = await orchestrator.query(trimmed);
+    const result = await orchestrator.query(scenario.question);
     render(result);
-    console.log('');
   }
 
   console.log('\nGoodbye.');
@@ -205,6 +211,56 @@ function banner(): void {
       'The LLM layer is a deterministic test double preloaded with SQL\n' +
       'validated in prompt_log.md — no network and no API key required.\n',
   );
+}
+
+/**
+ * Print the catalogue of questions the demo can answer.
+ *
+ * Developer: Lists {@link VALIDATED_SCENARIOS} with a 1-based number the analyst
+ *   can type as a shortcut (see {@link resolveScenario}).
+ * Business: Shows the analyst exactly what they can ask, so the demo never looks
+ *   unresponsive.
+ */
+function listQuestions(): void {
+  console.log('You can ask any of these questions (type the number or the text):\n');
+  VALIDATED_SCENARIOS.forEach((s, i) => {
+    console.log(`  ${i + 1}. ${s.question}`);
+  });
+}
+
+/**
+ * Resolve typed input to a validated scenario, or `undefined` if unrecognised.
+ *
+ * Developer: Accepts either a 1-based menu number or the question text (matched
+ *   case-/whitespace-/punctuation-insensitively via {@link normalizeQuestion}).
+ * Business: Lets the analyst pick a prepared question by number or by typing it.
+ */
+function resolveScenario(input: string): ValidatedScenario | undefined {
+  if (/^\d+$/.test(input)) {
+    const index = Number(input) - 1;
+    return VALIDATED_SCENARIOS[index];
+  }
+  return SCENARIOS_BY_QUESTION.get(normalizeQuestion(input));
+}
+
+/**
+ * Explain, honestly, that a free-text question is outside the validated set.
+ *
+ * Developer: The runtime LLM layer is a test double, not a live model, so it can
+ *   only answer the prompt-log-validated questions. Rather than silently return a
+ *   canned answer for an unrelated question, the CLI says so and re-lists them.
+ * Business: Keeps the demo trustworthy — it never pretends to understand a
+ *   question it has no validated answer for.
+ */
+function notRecognised(): void {
+  console.log(
+    '\nThat question is not in the validated set for this demo. The LLM layer\n' +
+      'here is a deterministic test double (no live model), so it answers only\n' +
+      'these prepared, prompt-log-validated questions:\n',
+  );
+  VALIDATED_SCENARIOS.forEach((s, i) => {
+    console.log(`  ${i + 1}. ${s.question}`);
+  });
 }
 
 /**

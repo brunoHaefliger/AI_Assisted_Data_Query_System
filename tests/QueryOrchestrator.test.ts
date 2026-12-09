@@ -4,6 +4,12 @@ import { LlmTestDouble } from '../src/llm/LlmTestDouble';
 import { DatabaseTestDouble } from './helpers/DatabaseTestDouble';
 import { DatabaseError } from '../src/errors/DatabaseError';
 import { LlmError } from '../src/errors/LlmError';
+import {
+  SCENARIO,
+  REVENUE_BROKEN_SQL,
+  REVENUE_REPAIRED_SQL,
+  REVENUE_DIALECT_ERROR,
+} from '../src/llm/validatedResponses';
 
 /**
  * Behavioural specification for the {@link QueryOrchestrator} Facade.
@@ -26,26 +32,23 @@ describe('QueryOrchestrator', () => {
   const Q_REVENUE =
     'What is the total revenue per country for shipped orders in the last 30 days?';
 
-  // Happy-path SQL — prompt_log.md Entry #1 (JSON schema form), verbatim.
-  const GOOD_SQL =
-    'SELECT c.id, c.name, COUNT(o.id) AS order_count FROM customers c JOIN orders o ON o.customer_id = c.id GROUP BY c.id, c.name HAVING COUNT(o.id) > 2 ORDER BY order_count DESC';
+  // All SQL strings and the happy-path summary come from the single source of
+  // truth in src/llm/validatedResponses.ts (each traceable to prompt_log.md),
+  // so the test and the CLI can never drift apart.
 
-  // Deliberately-broken first query — prompt_log.md Entry #4 (PostgreSQL dialect),
-  // verbatim including line breaks. Valid PostgreSQL, fails on SQLite.
-  const BROKEN_SQL = `SELECT c.country, SUM(o.amount) AS total_revenue
-FROM customers c
-JOIN orders o ON o.customer_id = c.id
-WHERE o.status = 'shipped'
-  AND o.order_date::date >= CURRENT_DATE - INTERVAL '30 days'
-GROUP BY c.country
-ORDER BY total_revenue DESC`;
+  // Happy-path SQL + summary — scenario "orders_gt2" (prompt_log.md #1/#3, #7).
+  const GOOD_SQL = SCENARIO.orders_gt2.sql;
+  const SUMMARY = SCENARIO.orders_gt2.summary;
 
-  // Repaired query the fix step returns — prompt_log.md Entry #5 (SQLite dialect), verbatim.
-  const REPAIRED_SQL =
-    "SELECT c.country, SUM(o.amount) AS total_revenue FROM customers c JOIN orders o ON o.customer_id = c.id WHERE o.status = 'shipped' AND o.order_date >= date('now', '-30 days') GROUP BY c.country ORDER BY total_revenue DESC";
+  // Deliberately-broken first query — prompt_log.md Entry #4 (PostgreSQL dialect).
+  // Valid PostgreSQL, fails on SQLite.
+  const BROKEN_SQL = REVENUE_BROKEN_SQL;
 
-  // The real SQLite error produced by BROKEN_SQL (the `::` cast token), per prompt_log Entry #4.
-  const DIALECT_ERROR = 'unrecognized token: ":"';
+  // Repaired query the fix step returns — prompt_log.md Entry #5 (SQLite dialect).
+  const REPAIRED_SQL = REVENUE_REPAIRED_SQL;
+
+  // The real SQLite error produced by BROKEN_SQL (the `::` cast token), per Entry #4.
+  const DIALECT_ERROR = REVENUE_DIALECT_ERROR;
 
   // Happy-path result: columns match GOOD_SQL's SELECT list; row is the real seeded answer.
   const COUNT_ROWS = {
@@ -59,10 +62,6 @@ ORDER BY total_revenue DESC`;
     columns: ['country', 'total_revenue'],
     rows: [{ country: 'Germany', total_revenue: '1305' }],
   };
-
-  // Business summary — prompt_log.md Entry #7, verbatim.
-  const SUMMARY =
-    'Only one customer, Alice Müller, has placed more than two orders, with a total of three. This suggests she is currently the most repeat-engaged buyer among your customers.';
 
   const SUMMARY_UNAVAILABLE =
     'Summary unavailable — an error occurred while generating the AI summary. ' +

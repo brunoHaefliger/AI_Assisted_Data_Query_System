@@ -23,13 +23,13 @@ export type ToolName =
   | 'hana_query';
 
 /**
- * The slice of the Anthropic SDK the agent actually uses.
+ * The slice of the Anthropic SDK the agent actually uses — just
+ * `messages.create`.
  *
- * Developer: A real `new Anthropic()` instance satisfies this structurally, so
- *   production passes the live client straight in. Tests pass a deterministic
- *   double that scripts the tool-calling turn sequence with no network. Typed
- *   against the SDK's own param/return types so the production client remains
- *   assignable.
+ * Developer: Defined as the minimal `messages.create` surface, typed against the
+ *   SDK's own param/return types. This class is exercised by a deterministic
+ *   double that scripts the tool-calling turn sequence with no network; the SDK
+ *   dependency is used only for these types.
  * Business: The seam that lets the agent be proven correct offline, cheaply.
  */
 export interface ToolCallingClient {
@@ -69,8 +69,8 @@ export interface AgentResponse {
  *   returns its "not implemented" error as a `tool_result`, so the model learns
  *   at runtime to fall back to `sqlite_query` on the next turn — the routing
  *   decision lives in the LLM, not in the code. A {@link MAX_TURNS} guardrail
- *   prevents infinite loops. It takes the Anthropic client directly (via
- *   {@link ToolCallingClient}) because multi-turn tool-calling is richer than the
+ *   prevents infinite loops. It is built against the Anthropic SDK's tool-calling
+ *   message shape (via {@link ToolCallingClient}) because multi-turn tool-calling
  *   {@link ILlmProvider} contract exposes — a deliberate demonstration that new
  *   capabilities extend the architecture without breaking existing contracts.
  * Business: Mirrors how SAP Joule and Copilot-style agents work — the system
@@ -121,8 +121,8 @@ export class AgenticOrchestrator {
   ];
 
   /**
-   * @param client The tool-calling LLM client (live Anthropic client in prod,
-   *   a scripted double in tests).
+   * @param client The tool-calling LLM client — the scripted double the tests
+   *   inject to drive the loop deterministically.
    * @param backends Map of tool name to its {@link IDatabase} instance. The
    *   implemented SQLite backend and the three stubs all appear here.
    * @param maxTurns Guardrail on assistant turns; defaults to {@link MAX_TURNS}.

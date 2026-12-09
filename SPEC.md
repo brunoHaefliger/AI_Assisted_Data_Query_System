@@ -12,7 +12,7 @@
 |---|---|---|---|
 | ABAP + HANA Stack | 15% | **Skip** — no access | 0 |
 | OOP Design | 15% | TypeScript interfaces + Facade | ✅ Full |
-| Text-to-SQL E2E | 20% | SQLite + Claude API | ✅ Full |
+| Text-to-SQL E2E | 20% | SQLite + validated test double | ✅ Full |
 | Invalid SQL Retry | 15% | Facade retry path | ✅ Full |
 | Prompt Engineering | 15% | prompt_log.md + live demo | ✅ Full |
 | Documentation | 10% | README with all sections | ✅ Full |
@@ -40,8 +40,8 @@
 ### LLM Provider
 - **No runtime HTTP call to an LLM in the core system.** The assessment is explicit (PDF §04 and §05): *"there is no runtime HTTP call to an LLM… the test double **is** the LLM layer."* Prompts are designed and validated **externally** in a chat tool (Claude.ai in the browser), and the validated SQL/summaries are copy-pasted into a test double that implements `ILlmProvider`. That class, `LlmTestDouble`, **is** the runtime LLM layer for the Facade and the CLI — deterministic, no network, no API key.
 - **For the live walkthrough demo**: the chat tool itself (Claude.ai) is the "provider" — you type a prompt live and show the SQL it returns (see §10). This, plus `prompt_log.md`, is the evidence that the SQL was AI-designed, not hand-written.
-- **Optional bonus only**: the agentic extension (§12) uses `@anthropic-ai/sdk` for its tool-calling types and, *if you choose to run it live*, a real Anthropic client. Only then are env credentials needed (`ANTHROPIC_API_KEY`, optional `ANTHROPIC_BASE_URL`), loaded via `dotenv`, never hardcoded. Nothing in the core system or the test suite requires a key.
-- **No live `ClaudeLlmProvider` is written.** An earlier draft of this plan added one; it was removed to match the requirements exactly, since the test double is the designated LLM layer.
+- **Optional bonus only**: the agentic extension (§12) uses `@anthropic-ai/sdk` for its tool-calling **types** only. Its loop is exercised by a deterministic, scripted double in the tests — no network, no API key anywhere in the project.
+- **No runtime LLM provider is written.** An earlier draft of this plan added one; it was removed to match the requirements exactly, since the test double is the designated LLM layer.
 
 ### Testing
 - **Vitest** — native TypeScript support, no transformer needed, Jest-compatible API
@@ -66,7 +66,8 @@ ai-query-system/
 │   │   ├── SnowflakeDatabase.ts  # STUB — throws NotImplementedError
 │   │   └── HanaDatabase.ts       # STUB — throws NotImplementedError
 │   ├── llm/
-│   │   └── LlmTestDouble.ts      # The runtime LLM layer — configurable test double (no HTTP)
+│   │   ├── LlmTestDouble.ts      # The runtime LLM layer — configurable test double (no HTTP)
+│   │   └── validatedResponses.ts # Single source of truth: validated question→SQL→summary scenarios
 │   ├── facade/
 │   │   └── QueryOrchestrator.ts  # Single entry point, never throws
 │   ├── agent/
@@ -79,15 +80,15 @@ ai-query-system/
 │   ├── helpers/
 │   │   └── DatabaseTestDouble.ts
 │   ├── QueryOrchestrator.test.ts
-│   └── AgenticOrchestrator.test.ts
+│   ├── AgenticOrchestrator.test.ts
+│   └── validatedScenarios.test.ts
 ├── prompt_log.md                 # Mandatory — >= 5 entries
 ├── README.md                     # Mandatory — all sections
 ├── vitest.config.ts              # Vitest configuration
 ├── tsconfig.json                 # Compilation only (src/ — excludes tests)
 ├── tsconfig.test.json            # Test type-checking (extends tsconfig.json, adds vitest types)
 ├── package.json
-├── tsconfig.json
-└── .env.example
+└── tsconfig.json
 ```
 
 ---
@@ -394,7 +395,7 @@ Uses `CREATE TABLE IF NOT EXISTS` and `INSERT OR IGNORE INTO` — running twice 
 
 ## 7. LLM Implementations
 
-### 7.1 No live provider (by design)
+### 7.1 No runtime provider (by design)
 
 There is **no** `ClaudeLlmProvider` and no runtime call to an LLM. Per the assessment
 (PDF §04/§05) the **test double below is the LLM layer** — it returns SQL and summaries
@@ -518,7 +519,7 @@ async query(question: string): Promise<QueryResponse>
 
 ### Startup flow
 
-1. Display banner: "AI-Assisted Data Query System" (no env/dotenv needed — the CLI uses the test-double LLM layer and makes no network call).
+1. Display banner: "AI-Assisted Data Query System" (no environment setup needed — the CLI uses the test-double LLM layer and makes no network call).
 3. Prompt: "Select database backend: [1] SQLite  [2] PostgreSQL  [3] Snowflake  [4] SAP HANA"
 4. Instantiate selected backend:
    - 1 → `new SqliteDatabase()`
@@ -527,7 +528,7 @@ async query(question: string): Promise<QueryResponse>
    - 4 → `new HanaDatabase()` (stub)
 5. Stub detection — call `db.connect()` immediately. Catch `NotImplementedError` specifically: print `"Backend X is not implemented. Exiting cleanly."` (no stack trace) and call `process.exit(0)`. Do NOT let `NotImplementedError` propagate or display a stack trace.
 6. Instantiate the LLM layer: `LlmTestDouble`, preloaded with the validated SQL/summary
-   from `prompt_log.md` (the test double **is** the runtime LLM per §04/§05 — no live API
+   from `prompt_log.md` (the test double **is** the runtime LLM per §04/§05 — no runtime API
    call). Known limitation: a question outside the pre-validated set returns the canned
    SQL; the genuine NL→SQL capability is proven via `prompt_log.md` and the live chat demo.
 7. Instantiate `QueryOrchestrator(db, llm)`
@@ -957,7 +958,7 @@ Never throws. Same contract as the Facade.
 
 **File:** [tests/AgenticOrchestrator.test.ts](tests/AgenticOrchestrator.test.ts)
 
-Since this uses the real Anthropic API for multi-turn, the test uses an `AgentTestDouble` that simulates the full tool-calling turn sequence deterministically. Tests:
+Because multi-turn tool-calling is richer than `ILlmProvider` exposes, the test uses an `AgentTestDouble` that simulates the full tool-calling turn sequence deterministically. Tests:
 1. Single tool call → final answer
 2. Max-turn guardrail fires before final answer
 3. Tool call returns error → LLM still produces final answer
@@ -1007,8 +1008,6 @@ One paragraph explaining what the system does (NL→SQL, analyst-facing, pluggab
 
 ```bash
 npm install
-cp .env.example .env
-# edit .env: set ANTHROPIC_API_KEY=sk-ant-...
 npm start
 ```
 
@@ -1125,8 +1124,7 @@ export default defineConfig({
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.30.0",
-    "better-sqlite3": "^9.0.0",
-    "dotenv": "^16.0.0"
+    "better-sqlite3": "^9.0.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.0",
@@ -1176,18 +1174,6 @@ Note: Vitest does **not** type-check tests — it strips types with esbuild — 
 
 Pattern: `npm run build` compiles only `src/` via `tsconfig.json`. Test type-checking uses `tsconfig.test.json`. The two never conflict.
 
-### `.env.example`
-
-**Optional — only needed to run the bonus agent (§12) live.** The core system and the
-entire test suite run with no key and no `.env`.
-
-```
-# Direct Anthropic key (sk-ant-...) OR the SAP Hyperspace proxy-issued key
-ANTHROPIC_API_KEY=your-key-here
-# Set when routing through a proxy (e.g. SAP Hyperspace). The SDK appends /v1/messages.
-# ANTHROPIC_BASE_URL=http://localhost:6655/anthropic/
-```
-
 ---
 
 ## 16. Implementation Order (2 Days)
@@ -1207,7 +1193,7 @@ ANTHROPIC_API_KEY=your-key-here
 git init -b main
 git remote add origin https://github.com/brunoHaefliger/AI_Assisted_Data_Query_System.git
 npm init -y
-npm install better-sqlite3 @anthropic-ai/sdk dotenv
+npm install better-sqlite3 @anthropic-ai/sdk
 npm install -D typescript vitest @types/node @types/better-sqlite3 tsx
 ```
 
@@ -1236,51 +1222,30 @@ git push -u origin main
 
 **Step 1 — Walking skeleton**
 
-> The LLM half of this check validates the `@anthropic-ai/sdk` install and connectivity,
-> which is only needed for the **optional bonus agent** (§12). If you are not running the
-> agent live, the DB half alone is sufficient and the LLM half can be skipped.
-
-Create `src/scratch.ts`:
+Create `src/scratch.ts` to confirm the SQLite driver works:
 ```typescript
 import Database from 'better-sqlite3';
-import Anthropic from '@anthropic-ai/sdk';
-import 'dotenv/config';
 
 const db = new Database(':memory:');
 db.exec(`CREATE TABLE test (id INTEGER PRIMARY KEY, name TEXT)`);
 db.exec(`INSERT INTO test VALUES (1, 'Alice')`);
 const rows = db.prepare('SELECT * FROM test').all();
 console.log('DB works:', rows);
-
-// This project is CommonJS, so top-level `await` is not allowed under tsx —
-// wrap the async call in an IIFE (the same pattern the CLI entry point uses).
-async function main() {
-  const client = new Anthropic();
-  const msg = await client.messages.create({
-    model: 'claude-haiku-4-5',
-    max_tokens: 50,
-    messages: [{ role: 'user', content: 'Say "LLM works" and nothing else.' }]
-  });
-  console.log('LLM:', msg.content[0]);
-}
-void main();
 ```
 
 ✅ **Verification — must pass before continuing:**
 ```bash
 npx tsx src/scratch.ts
 # Must print: DB works: [ { id: 1, name: 'Alice' } ]
-# Must print: LLM: { type: 'text', text: 'LLM works' }
 ```
 
-If DB line fails: `better-sqlite3` install issue — reinstall or switch to `sqlite3`.
-If LLM line fails: check `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in `.env`, and that the Hyperspace proxy is running.
+If the DB line fails: `better-sqlite3` install issue — reinstall or switch to `sqlite3`.
 
 Once passing, delete `src/scratch.ts`.
 
 ```bash
 git add .
-git commit -m "chore: validate SQLite and Anthropic API connectivity"
+git commit -m "chore: validate SQLite connectivity"
 git push
 ```
 
@@ -1417,15 +1382,15 @@ git push
 
 ---
 
-**Step 7 — (intentionally none) No live LLM provider**
+**Step 7 — (intentionally none) No runtime LLM provider**
 
 The assessment (§04/§05) designates the LLM **test double** as the runtime LLM layer and
 states there is no runtime HTTP call to an LLM. `LlmTestDouble` (written in Step 5)
 therefore already completes the LLM layer — no `ClaudeLlmProvider` is written.
 
-> An earlier draft of this plan added a live `ClaudeLlmProvider`; it was built and then
+> An earlier draft of this plan added a runtime `ClaudeLlmProvider`; it was built and then
 > removed to match the requirements exactly. The `@anthropic-ai/sdk` dependency is kept
-> only for the optional bonus agent (Step 9). Nothing in the core or the tests needs an
+> only for the bonus agent's tool-calling types (Step 9). Nothing in the project needs an
 > API key.
 
 ✅ **Verification:**
@@ -1525,11 +1490,11 @@ git push
 ## 17. Submission Checklist
 
 - [ ] `npm install && npm start` works from a clean clone with no extra setup (`npm start` compiles then runs)
-- [ ] `npm test` — all 6 tests pass without network connection
+- [ ] `npm test` — all 19 tests pass without network connection
 - [ ] `prompt_log.md` at repo root with ≥5 entries covering all 5 required topics — **each topic has at least one failed/modified iteration documented**
 - [ ] Every SQL string in test double config is traceable to a prompt_log entry verbatim
 - [ ] README has: title, scenario, ASCII diagram, setup commands, design decisions, AI collaboration section (all 4 questions answered using PDF wording), known limitations
-- [ ] No hardcoded API keys anywhere (the core system needs none; the optional bonus agent reads `process.env.ANTHROPIC_API_KEY` only if run live)
+- [ ] No hardcoded API keys anywhere — nothing in the project reads an API key
 - [ ] Every exported class and public method has JSDoc with developer + business perspective
 - [ ] 3 stubs: selecting them exits with "not implemented" message, no stack trace, `process.exit(0)`
 - [ ] `QueryOrchestrator.query()` never throws — verified in Test 4, Test 5, Test 6
