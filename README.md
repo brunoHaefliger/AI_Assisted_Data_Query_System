@@ -168,15 +168,11 @@ schema representation and the overall prompt structure would stay the same — o
 dialect-specific layer changes, which is precisely why it is isolated in the system
 prompt.
 
-## 6. Known Limitations
+## 6. Known Limitations or Improvements
 
-- Three of the four database backends (PostgreSQL, Snowflake, SAP HANA) are stubs by
-  design; selecting one prints a "not implemented" message and exits cleanly.
-- The runtime LLM layer is a test double preloaded with externally-validated responses
-  (per §04/§05). It answers a fixed catalogue of ten prompt-log-validated questions; a
-  question outside that set is declined with an honest message (not answered with a canned
-  result). The genuine NL→SQL capability is evidenced by [prompt_log.md](prompt_log.md) and
-  the Claude.ai walkthrough.
-- No query history or conversation memory is kept between CLI sessions.
-- Generated SQL is expected to be read-only `SELECT`; no DDL/DML safety is enforced at
-  the code level (a hardening step for a production deployment).
+- First I'd make it a deployed app instead of CLI only.
+- The runtime LLM layer is a test double preloaded with externally-validated responses, which of course would have to be a real agent reasoning over questions, it might have a preset of questions associated with SQL queries, where it could semantically link these questions to the actual questions being made, to find one that matches input meaning and user intent; or use reasoning entirely interpreting the questions and creating the SQL queries at real time.
+- It could have a conversation/query history between sessions or even allow follow-up questions.
+- Generated SQL is expected to be read-only `SELECT`; no safety enforcement at the code level.
+
+

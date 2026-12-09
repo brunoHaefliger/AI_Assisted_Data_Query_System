@@ -1,5 +1,4 @@
 import * as readline from 'node:readline';
-import type Database from 'better-sqlite3';
 import type { IDatabase } from '../interfaces/IDatabase';
 import type { QueryResponse } from '../facade/QueryOrchestrator';
 import { QueryOrchestrator } from '../facade/QueryOrchestrator';
@@ -14,7 +13,6 @@ import { SqliteDatabase } from '../database/SqliteDatabase';
 import { PostgresDatabase } from '../database/PostgresDatabase';
 import { SnowflakeDatabase } from '../database/SnowflakeDatabase';
 import { HanaDatabase } from '../database/HanaDatabase';
-import { setupDatabase } from '../seed/setup';
 import { NotImplementedError } from '../errors/DatabaseError';
 
 /**
@@ -146,11 +144,9 @@ export async function main(): Promise<void> {
   }
 
   // SQLite is the implemented backend — seed it idempotently so questions have
-  // data to answer. The handle is reached through the deliberately-named `db`
-  // field (see SqliteDatabase JSDoc).
+  // data to answer.
   if (db instanceof SqliteDatabase) {
-    const handle = (db as unknown as { db: Database.Database }).db;
-    setupDatabase(handle);
+    db.seed();
   }
 
   console.log(`\nConnected to ${choice.label}. Ready.\n`);
@@ -206,11 +202,6 @@ function banner(): void {
   console.log('══════════════════════════════════════════════════');
   console.log('        AI-Assisted Data Query System');
   console.log('══════════════════════════════════════════════════');
-  console.log(
-    'Natural-language questions → SQL → results, with an AI summary.\n' +
-      'The LLM layer is a deterministic test double preloaded with SQL\n' +
-      'validated in prompt_log.md — no network and no API key required.\n',
-  );
 }
 
 /**

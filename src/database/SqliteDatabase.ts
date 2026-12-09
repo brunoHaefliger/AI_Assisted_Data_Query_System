@@ -6,6 +6,7 @@ import type {
   SchemaDescription,
 } from '../interfaces/IDatabase';
 import { DatabaseError } from '../errors/DatabaseError';
+import { setupDatabase } from '../seed/setup';
 
 /** Directory that holds the on-disk SQLite file. */
 const DATA_DIR = './data';
@@ -102,6 +103,28 @@ export class SqliteDatabase implements IDatabase {
         sql,
       );
     }
+  }
+
+  /**
+   * Seed the database with the project's reference data.
+   *
+   * Developer: Delegates to {@link setupDatabase} using the live handle. Only
+   *   callable after {@link connect}; throws {@link DatabaseError} if the
+   *   handle is not yet open. Keeps the raw handle private — callers never
+   *   need to reach inside the class.
+   * Business: Populates the customers and orders tables so the system has data
+   *   to query out of the box.
+   *
+   * @throws DatabaseError if called before {@link connect}.
+   */
+  seed(): void {
+    if (!this.db) {
+      throw new DatabaseError(
+        'Cannot seed — database not connected. Call connect() first.',
+        'NOT_CONNECTED',
+      );
+    }
+    setupDatabase(this.db);
   }
 
   /**
