@@ -591,7 +591,7 @@ Schema: {"tables":[{"name":"customers","columns":["id INTEGER PK","name TEXT","e
 Question: Which customers placed more than 2 orders?
 ```
 
-**What to look for:** Which format produces SQL that runs without modification? DDL almost always wins. Document both results as Entry #1 (rejected) and Entry #2 (accepted). The winning format becomes the schema representation you use in every prompt and record in `prompt_log.md`.
+**What to look for:** Which format produces SQL that runs *and* returns only what was asked? Run the same question with both forms and keep the cleaner result. (In this project's actual run the compact JSON form won — the DDL form over-selected columns — which inverts the common "DDL always wins" assumption; document what you actually observe, in Entry #1 and Entry #2.) The chosen format becomes the schema representation you use in every prompt and record in `prompt_log.md`.
 
 ---
 
@@ -1022,7 +1022,7 @@ npm test
 - **Language:** TypeScript — OOP-capable, strong typing, excellent Anthropic SDK
 - **Database:** SQLite — zero setup, standard SQL, runs in-process
 - **LLM layer:** `LlmTestDouble` holding SQL/summaries validated externally in Claude.ai — the test double **is** the LLM layer (no runtime API call), per assessment §04/§05
-- **Schema representation:** CREATE TABLE DDL (models are trained on this format)
+- **Schema representation:** evaluated CREATE TABLE DDL vs. a compact JSON description (prompt_log.md Entries #1–#2). Both produced correct SQL; chose the JSON form for the one-shot pipeline because DDL over-selected columns the question did not ask for. DDL is kept in the bonus agent's prompt for self-documentation across tool-call turns.
 - **Alt-language note:** ABAP/HANA not available; Agentic Extension attempted for bonus points
 
 ### 5. AI Collaboration Section
