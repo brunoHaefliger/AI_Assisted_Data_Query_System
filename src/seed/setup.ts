@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 
-/** Seed rows for the `customers` table (see SPEC §6). */
+/** Seed rows for the `customers` table. */
 const CUSTOMERS: ReadonlyArray<
   [id: number, name: string, email: string, country: string, createdAt: string]
 > = [
@@ -12,7 +12,7 @@ const CUSTOMERS: ReadonlyArray<
   [6, 'Frank Jones', 'frank@example.com', 'USA', '2024-06-01'],
 ];
 
-/** Seed rows for the `orders` table (see SPEC §6). */
+/** Seed rows for the `orders` table. */
 const ORDERS: ReadonlyArray<
   [
     id: number,

@@ -21,7 +21,7 @@ import { NotImplementedError } from '../errors/DatabaseError';
  * Developer: A thin presentation layer over {@link QueryOrchestrator}. It picks a
  *   backend, wires the orchestrator to the {@link LlmTestDouble} LLM layer
  *   (preloaded with the SQL/summary validated in `prompt_log.md` — no network, no
- *   API key, per assessment §04/§05), then runs a read-eval-print loop. All query
+ *   API key), then runs a read-eval-print loop. All query
  *   failures are reported through {@link QueryResponse.error}; the CLI itself only
  *   handles input/output and the stub-backend exit path.
  * Business: The screen an analyst actually uses — choose a data source, ask a
@@ -30,10 +30,9 @@ import { NotImplementedError } from '../errors/DatabaseError';
  */
 
 // ── Validated LLM responses ──────────────────────────────────────────────────
-// The test double IS the runtime LLM layer (§04/§05). The question→SQL→summary
-// scenarios it replays live in src/llm/validatedResponses.ts (a single source of
-// truth shared with the tests); every SQL string there is copy-pasted verbatim
-// from prompt_log.md, so it stays traceable.
+// The question→SQL→summary scenarios live in src/llm/validatedResponses.ts
+// (a single source of truth shared with the tests); every SQL string there is
+// copy-pasted verbatim from prompt_log.md, so it stays traceable.
 
 /** A selectable backend: its display label and a factory for its {@link IDatabase}. */
 interface BackendChoice {
@@ -125,12 +124,12 @@ export async function main(): Promise<void> {
 
   // ── Stub detection ──────────────────────────────────────────────────────────
   // Connect immediately. A stub backend throws NotImplementedError — catch that
-  // specific type and exit cleanly (no stack trace), per §09 step 5.
+  // specific type and exit cleanly (no stack trace).
   try {
     await db.connect();
   } catch (err) {
     if (err instanceof NotImplementedError) {
-      console.log(`\nBackend ${choice.label} is not implemented. Exiting cleanly.`);
+      console.log(`\nBackend ${choice.label} is not implemented.`);
       rl.close();
       process.exit(0);
     }
@@ -152,9 +151,9 @@ export async function main(): Promise<void> {
   console.log(`\nConnected to ${choice.label}. Ready.\n`);
 
   // ── LLM layer + Facade ───────────────────────────────────────────────────────
-  // The test double is the runtime LLM layer (§04/§05). It is reconfigured per
-  // question from the prompt-log-validated scenarios, so each recognised question
-  // gets its own AI-designed SQL and summary. No network call, no API key.
+  // The LLM layer is reconfigured per question from the prompt-log-validated
+  // scenarios, so each recognised question gets its own AI-designed SQL and
+  // summary. No network call, no API key.
   const llm = new LlmTestDouble();
   const orchestrator = new QueryOrchestrator(db, llm);
 

@@ -5,8 +5,7 @@
  * Developer: Both the CLI (which uses the {@link LlmTestDouble} as its runtime
  *   LLM layer) and the unit tests import these constants, so every SQL string and
  *   summary lives in exactly one place and cannot drift between the demo and the
- *   tests. Every `sql` value below appears **verbatim** in a prompt_log.md entry,
- *   satisfying the traceability requirement (assessment §07.1).
+ *   tests. Every `sql` value below appears **verbatim** in a prompt_log.md entry.
  * Business: The vetted question→answer pairs the demo can answer, each proven to
  *   be AI-designed rather than hand-written.
  */

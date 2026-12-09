@@ -13,9 +13,7 @@ const BACKEND_NAME = 'SAP HANA';
  *
  * Developer: Satisfies the {@link IDatabase} Strategy structurally; its
  *   connection path throws {@link NotImplementedError} so the CLI exits cleanly.
- *   This is the backend the original (ABAP/HANA) assessment targets; here it is
- *   a stub because no HANA system is available. Swap in `@sap/hana-client` to go
- *   live — no orchestration changes required.
+ *   Swap in `@sap/hana-client` to go live — no orchestration changes required.
  * Business: Signals that SAP HANA support is planned but not yet available.
  */
 export class HanaDatabase implements IDatabase {

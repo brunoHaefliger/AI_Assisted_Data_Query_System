@@ -48,8 +48,7 @@ const SUMMARY_UNAVAILABLE =
 export class QueryOrchestrator {
   /**
    * @param db The database strategy (SQLite, Postgres stub, test double, …).
-   * @param llm The LLM strategy — any {@link ILlmProvider} (this project wires
-   *   the {@link LlmTestDouble}, the designated LLM layer per §04/§05).
+   * @param llm The LLM strategy — any {@link ILlmProvider}.
    */
   constructor(
     private readonly db: IDatabase,
