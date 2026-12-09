@@ -1,8 +1,5 @@
 # AI-Assisted Data Query System
 
-> Associate Business Process Consultant — Technical Assessment
-> TypeScript + Node.js submission (ABAP/HANA stack not available; see *Design Decisions*).
-
 ## 1. Scenario Summary
 
 A business analyst needs answers from a database but does not write SQL. This system
@@ -48,7 +45,7 @@ BONUS ─ src/agent/AgenticOrchestrator.ts
   registered as four tools. The LLM decides which backend to call;
   a MAX_TURNS guardrail prevents infinite loops.
 
-✅ = implemented   🔧 = stub (signals "not implemented", exits cleanly)
+✅ = implemented   🔧 = stub (signals "not implemented")
 ```
 
 **Flow of a single query** (`QueryOrchestrator.query`):
@@ -80,10 +77,10 @@ lists — by its **number** or by typing the text (e.g. `Which customers placed 
 2 orders?`). The ten questions and their AI-designed SQL/summaries live in
 [src/llm/validatedResponses.ts](src/llm/validatedResponses.ts) (each traceable to
 [prompt_log.md](prompt_log.md)); a question outside that set gets an honest "not in the
-validated set" message rather than a canned answer. Selecting a stub backend (`2`/`3`/`4`)
-prints a "not implemented" message and exits cleanly.
+validated set" message. Selecting a stub backend (`2`/`3`/`4`)
+prints a "not implemented" message and exits.
 
-Run the test suite (no network, no key):
+Run the test suite:
 
 ```bash
 npm test             # 19 tests: 6 QueryOrchestrator + 3 AgenticOrchestrator + 10 scenario-SQL checks
@@ -100,17 +97,16 @@ npm run typecheck    # type-check src/ without emitting
 
 - **Language — TypeScript (strict).** OOP-capable with interfaces for the Strategy
   pattern, strong typing, and first-class Anthropic SDK support. Compiled with `tsc`
-  and run from `dist/` — the same workflow an interviewer would use in a real project.
+  and run from `dist/`.
 - **Database — SQLite via `better-sqlite3`.** Zero setup, runs in-process, standard SQL
-  dialect. The assessment names it as the recommended fallback when no HANA system is
+  dialect. SQLite is the recommended fallback when no HANA system is
   available. The other three backends are deliberate stubs that throw
   `NotImplementedError`, proving the `IDatabase` Strategy is genuinely pluggable.
-- **LLM layer — `LlmTestDouble`, not a live HTTP call.** Per the assessment (§04/§05)
-  *there is no runtime HTTP call to an LLM — the test double **is** the LLM layer.*
-  Prompts were designed and validated externally in Claude.ai (documented in
-  [prompt_log.md](prompt_log.md)); the accepted SQL and summaries are copy-pasted
-  verbatim into `LlmTestDouble`, which the facade and CLI use at runtime. This makes
-  the whole system deterministic, offline, and free to run.
+- **LLM layer — `LlmTestDouble`, not a live HTTP call.** Prompts were designed and
+  validated externally in Claude.ai (documented in [prompt_log.md](prompt_log.md));
+  the accepted SQL and summaries are copy-pasted verbatim into `LlmTestDouble`, which
+  the facade and CLI use at runtime. This makes the whole system deterministic,
+  offline, and free to run.
 - **Facade that never throws.** `QueryOrchestrator.query()` catches every failure and
   reports it through a single `error` field, so the caller always receives a
   well-formed `QueryResponse`. `DatabaseError` and `LlmError` are caught *separately*
@@ -174,5 +170,5 @@ prompt.
 - The runtime LLM layer is a test double preloaded with externally-validated responses, which of course would have to be a real agent reasoning over questions, it might have a preset of questions associated with SQL queries, where it could semantically link these questions to the actual questions being made, to find one that matches input meaning and user intent; or use reasoning entirely interpreting the questions and creating the SQL queries at real time.
 - It could have a conversation/query history between sessions or even allow follow-up questions.
 - Generated SQL is expected to be read-only `SELECT`; no safety enforcement at the code level.
-
+- I'd also make a clean, pretty and user friendly UI with frontend names instead of variable names in the tables (such as "Orders" instead of "order_count").
 
