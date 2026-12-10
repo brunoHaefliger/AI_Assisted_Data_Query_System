@@ -135,9 +135,9 @@ Claude.ai (browser chat). Every prompt and the model's actual reply are recorded
 seeded SQLite database to confirm it runs and returns the expected rows.
 
 **Which prompt took the most iterations to get right, and why?**
-The `generateSql` date-filter prompt (prompt_log.md Entries #4–#5). The question *"total
+The prompt_log.md Entry #4. The question *"total
 revenue per country for shipped orders in the last 30 days"* is a dialect trap: told the
-dialect was PostgreSQL, the model emitted `order_date::date` and
+dialect was PostgreSQL (otherwise no error would happen, all prompts got right the first time), so the model emitted `order_date::date` and
 `CURRENT_DATE - INTERVAL '30 days'`, which fail on SQLite with the real error
 `unrecognized token: ":"`. The fix was not in the question but in the prompt — naming
 the dialect as SQLite switched the model to the portable `date('now', '-30 days')`. This
@@ -150,19 +150,25 @@ rejected it in favour of the compact JSON form. (2) The PostgreSQL-dialect query
 (Entry #4) was rejected because it does not run on SQLite; it is reused as the
 deliberately-broken input that the repair path fixes.
 
-**What would change in your prompt design if the database dialect changed from HANA to
+**What would change in your prompt design if the database dialect changed from SQLite to
 PostgreSQL?**
-The dialect name in the system prompt is the single most important lever — Entries #4→#5
-show that changing just that line flips the model between incompatible date syntaxes.
-Moving HANA→PostgreSQL, I would: (1) change the stated dialect so the model targets
-PostgreSQL's functions (`CURRENT_DATE - INTERVAL '30 days'`, `::date` casts) instead of
-HANA's (`ADD_DAYS(CURRENT_DATE, -30)`, `TO_DATE`); (2) update the dialect-specific hints
-in the system prompt (date arithmetic, string functions, `LIMIT`/`TOP`, identifier
-quoting); and (3) re-run the prompt log's edge-case queries against the new engine, since
-the repair prompt relies on the exact driver error text, which differs per database. The
-schema representation and the overall prompt structure would stay the same — only the
-dialect-specific layer changes, which is precisely why it is isolated in the system
-prompt.
+The dialect name in the system prompt is the single most important lever — Entries #4 and #5
+show that changing just that one word flips the model between incompatible date syntaxes, which
+already proves that for a dialect switch the prompt structure itself needs no redesign. For a
+thorough production migration I would go further: (1) **update the dialect-specific hints** in
+the system prompt to give the model the right tools for the new engine — concretely: date-arithmetic
+functions (`date('now', …)` → `CURRENT_DATE - INTERVAL …`), type-cast syntax (SQLite has no
+`::` operator; PostgreSQL uses it natively), and any other constructs the model is known to get
+wrong (e.g. `STRFTIME` vs `TO_CHAR` for date formatting); and (2) **re-run the prompt log's
+edge-case queries** against the new engine, since the repair prompt relies on the exact driver
+error text — a `::` cast on SQLite raises `unrecognized token: ":"` while the same mistake on
+PostgreSQL produces a completely different string, so `fixSql` must be recalibrated. Everything
+else — the schema representation, the three-step pipeline, the orchestration code — stays the
+same. The dialect string is the only thing that varies per backend, which suggests a natural
+improvement: since `IDatabase.getSchema()` already returns a `dialect` field, you could key a
+per-dialect configuration bundle off it — containing the dialect name, its specific prompt hints,
+and its pre-validated query set — so that switching backends automatically loads the right config
+for all three, with no manual prompt edits required.
 
 ## 6. Known Limitations or Improvements
 
