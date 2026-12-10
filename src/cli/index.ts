@@ -8,6 +8,9 @@ import {
   SCENARIOS_BY_QUESTION,
   normalizeQuestion,
   type ValidatedScenario,
+  REVENUE_BROKEN_SQL,
+  REVENUE_REPAIRED_SQL,
+  REVENUE_DIALECT_ERROR,
 } from '../llm/validatedResponses';
 import { SqliteDatabase } from '../database/SqliteDatabase';
 import { PostgresDatabase } from '../database/PostgresDatabase';
@@ -39,6 +42,16 @@ interface BackendChoice {
   label: string;
   create: () => IDatabase;
 }
+
+// ── Repair demo ───────────────────────────────────────────────────────────────
+// Option 11 in the question list: intentionally loads broken PostgreSQL-dialect
+// SQL so the orchestrator's one-shot repair path fires visibly in the CLI.
+const REPAIR_DEMO_QUESTION =
+  'What is the total revenue per country for shipped orders in the last 30 days?';
+const REPAIR_DEMO_SUMMARY =
+  'No shipped orders fall within the last 30 days in the demo dataset — all seed ' +
+  'rows are from 2025. The query executed successfully on SQLite after the dialect ' +
+  'was corrected from PostgreSQL.';
 
 /** Menu of backends, keyed by the number the analyst types. */
 const BACKENDS: Record<string, BackendChoice> = {
@@ -176,9 +189,47 @@ export async function main(): Promise<void> {
       continue;
     }
 
+    // ── Repair demo (option 11) ────────────────────────────────────────────────
+    if (
+      trimmed === '11' ||
+      normalizeQuestion(trimmed) === normalizeQuestion(REPAIR_DEMO_QUESTION)
+    ) {
+      console.log(
+        '\n── Repair Demo ─────────────────────────────────────────────────────────',
+      );
+      console.log(
+        'The LLM first emits PostgreSQL-dialect SQL that SQLite rejects.\n' +
+          'The orchestrator catches the DatabaseError and calls fixSql() once.\n',
+      );
+      console.log('Step 1 — LLM generates SQL (PostgreSQL dialect, will fail on SQLite):');
+      console.log('  ' + REVENUE_BROKEN_SQL.replace(/\n/g, '\n  '));
+
+      llm.setGenerateSqlResponse(REVENUE_BROKEN_SQL);
+      llm.setFixSqlResponse(REVENUE_REPAIRED_SQL);
+      llm.setExplainResultResponse(REPAIR_DEMO_SUMMARY);
+
+      console.log('\nRunning...');
+      const repairResult = await orchestrator.query(REPAIR_DEMO_QUESTION);
+
+      if (repairResult.error) {
+        console.log(`\nError: ${repairResult.error}`);
+      } else {
+        console.log(`\nStep 2 — SQLite rejected it: ${REVENUE_DIALECT_ERROR}`);
+        console.log('\nStep 3 — LLM repairs SQL (SQLite dialect):');
+        console.log(`  ${repairResult.sqlExecuted}`);
+        console.log('\nResults:');
+        printTable(repairResult.columns, repairResult.rows);
+        console.log('\nSummary:');
+        console.log(`  ${repairResult.summary}`);
+      }
+      console.log(
+        '────────────────────────────────────────────────────────────────────────',
+      );
+      continue;
+    }
+
     const scenario = resolveScenario(trimmed);
     if (!scenario) {
-      notRecognised();
       continue;
     }
 
@@ -216,6 +267,8 @@ function listQuestions(): void {
   VALIDATED_SCENARIOS.forEach((s, i) => {
     console.log(`  ${i + 1}. ${s.question}`);
   });
+  console.log(`\n  11. [REPAIR DEMO] ${REPAIR_DEMO_QUESTION}`);
+  console.log('      (broken SQL → SQLite error → one-shot LLM repair)\n');
 }
 
 /**
